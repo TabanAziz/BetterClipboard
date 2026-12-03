@@ -16,6 +16,7 @@ use super::popup_geometry::{close_rect, place, Origin as PopupOrigin, Placement,
 use super::theme::{self, Palette};
 use super::theme_visuals::paint_motif;
 use crate::model::{app_label, Filter, History, Item, Kind, Origin};
+use crate::quick_save;
 use crate::settings::Theme;
 use crate::util::{self, wide};
 
@@ -57,6 +58,7 @@ pub struct Context<'a> {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Button {
     Save,
+    QuickSave,
     Delete,
     Pin,
     More,
@@ -110,6 +112,7 @@ pub enum Action {
     Delete(u64),
     Pin(u64, bool),
     SaveImage(u64),
+    QuickSave(u64),
     ClearAll,
     OpenSettings,
     /// Type an emoji, kaomoji or symbol into the previous app.
@@ -122,12 +125,14 @@ struct Card {
     id: u64,
     y: i32,
     h: i32,
+    body_top: i32,
     preview: String,
     image: Option<(i32, i32)>,
     footer: String,
     phone: bool,
     pinned: bool,
     has_image: bool,
+    quick_save: Option<quick_save::Format>,
 }
 
 struct Fonts {
@@ -561,7 +566,8 @@ impl Popup {
                 Some((_, h)) => h,
                 None => lines.max(1) * line_h,
             };
-            let h = pad_top + body_h + self.px(6.0) + footer_h + pad_bottom;
+            let body_top = if self.expanded == Some(item.id) { self.px(39.0) } else { pad_top };
+            let h = body_top + body_h + self.px(6.0) + footer_h + pad_bottom;
             let mut footer =
                 if item.origin == Origin::Phone { "From your phone".to_string() } else { app_label(&item.app) };
             if footer.is_empty() {
@@ -579,12 +585,14 @@ impl Popup {
                 id: item.id,
                 y,
                 h,
+                body_top,
                 preview,
                 image,
                 footer,
                 phone: item.origin == Origin::Phone,
                 pinned: item.pinned,
                 has_image,
+                quick_save: quick_save::Format::for_content(content),
             });
             y += h + gap;
         }
@@ -629,17 +637,29 @@ impl Popup {
             if card.has_image {
                 buttons.push(Button::Save);
             }
+            if card.quick_save.is_some() {
+                buttons.push(Button::QuickSave);
+            }
         }
         buttons
     }
 
+    fn toggle_actions(&mut self, id: u64, ctx: &Context) {
+        self.expanded = if self.expanded == Some(id) { None } else { Some(id) };
+        self.built_for = None;
+        self.rebuild(ctx);
+        self.ensure_selected_visible(ctx);
+        self.invalidate();
+    }
+
     /// Button rectangles right to left, in window coordinates.
-    fn button_rect(&self, index: usize, slot: usize, ctx: &Context) -> (i32, i32, i32, i32) {
+    fn button_rect(&self, index: usize, slot: usize, button: Button, ctx: &Context) -> (i32, i32, i32, i32) {
         let card = &self.cards[index];
         let size = self.px(28.0);
+        let width = if button == Button::QuickSave { self.px(100.0) } else { size };
         let top = self.list_top(ctx) + card.y - self.scroll + self.px(6.0);
         let right = self.card_x() + self.card_w() - self.px(6.0);
-        (right - size * (slot as i32 + 1) - self.px(2.0) * slot as i32, top, size, size)
+        (right - width - (size + self.px(2.0)) * slot as i32, top, width, size)
     }
 
     pub fn hit(&self, x: i32, y: i32, ctx: &Context) -> Hit {
@@ -694,7 +714,7 @@ impl Popup {
             return Hit::None;
         };
         for (slot, button) in self.card_buttons_for_hit(index).into_iter().enumerate() {
-            if inside(self.button_rect(index, slot, ctx)) {
+            if inside(self.button_rect(index, slot, button, ctx)) {
                 return Hit::CardButton(index, button);
             }
         }
@@ -968,10 +988,9 @@ impl Popup {
                     Button::Pin => vec![Action::Pin(card.id, !card.pinned)],
                     Button::Delete => vec![Action::Delete(card.id)],
                     Button::Save => vec![Action::SaveImage(card.id)],
+                    Button::QuickSave => vec![Action::QuickSave(card.id)],
                     Button::More => {
-                        // Like Win+V: "See more" reveals pin and delete on the entry.
-                        self.expanded = if self.expanded == Some(card.id) { None } else { Some(card.id) };
-                        self.invalidate();
+                        self.toggle_actions(card.id, ctx);
                         Vec::new()
                     }
                 }
@@ -1129,9 +1148,9 @@ impl Popup {
                         Button::Pin => vec![Action::Pin(id, !self.selected_pinned())],
                         Button::Delete => vec![Action::Delete(id)],
                         Button::Save => vec![Action::SaveImage(id)],
+                        Button::QuickSave => vec![Action::QuickSave(id)],
                         Button::More => {
-                            self.expanded = if self.expanded == Some(id) { None } else { Some(id) };
-                            self.invalidate();
+                            self.toggle_actions(id, ctx);
                             Vec::new()
                         }
                     };
@@ -1531,7 +1550,7 @@ impl Popup {
                 }
                 let inner_x = cx + px(12.0);
                 let inner_w = cw - px(24.0);
-                let body_y = y + px(12.0);
+                let body_y = y + card.body_top;
                 let body_h;
                 if let (Some((iw, ih)), Some(item)) = (card.image, ctx.history.get(card.id)) {
                     if let Some(picture) = &item.content.picture {
@@ -1636,7 +1655,7 @@ impl Popup {
                 let hovered = matches!(self.hover, Hit::Card(k) | Hit::CardButton(k, _) if k == i);
                 let fill = if hovered { p.card_hover } else { p.card };
                 for (slot, button) in self.card_buttons(i).into_iter().enumerate() {
-                    let r = self.button_rect(i, slot, ctx);
+                    let r = self.button_rect(i, slot, button, ctx);
                     let hot = self.hover == Hit::CardButton(i, button);
                     let focused = i == self.selected && self.focus == Focus::CardButton(button);
                     let c = &mut self.canvas;
@@ -1661,14 +1680,17 @@ impl Popup {
                             1.0,
                         );
                     }
-                    let glyph = match button {
-                        Button::More => GLYPH_MORE,
-                        Button::Pin if card.pinned => GLYPH_UNPIN,
-                        Button::Pin => GLYPH_PIN,
-                        Button::Delete => GLYPH_DELETE,
-                        Button::Save => GLYPH_SAVE,
+                    let (font, label) = match button {
+                        Button::More => (self.fonts.icon_small, GLYPH_MORE),
+                        Button::Pin if card.pinned => (self.fonts.icon_small, GLYPH_UNPIN),
+                        Button::Pin => (self.fonts.icon_small, GLYPH_PIN),
+                        Button::Delete => (self.fonts.icon_small, GLYPH_DELETE),
+                        Button::Save => (self.fonts.icon_small, GLYPH_SAVE),
+                        Button::QuickSave => {
+                            (self.fonts.small, card.quick_save.map_or("", quick_save::Format::button_label))
+                        }
                     };
-                    c.text(self.fonts.icon_small, glyph, r, p.text, DT_C);
+                    c.text(font, label, r, p.text, DT_C);
                 }
             }
         }

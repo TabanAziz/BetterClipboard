@@ -130,7 +130,21 @@ pub fn stop_running_instance() {
     std::thread::sleep(std::time::Duration::from_millis(150));
 }
 
-pub fn install(autostart: bool) -> Result<PathBuf, String> {
+pub struct Installed {
+    pub executable: PathBuf,
+    pub quick_save_warning: Option<String>,
+}
+
+impl Installed {
+    pub fn setup_message(&self, instructions: &str) -> String {
+        match &self.quick_save_warning {
+            Some(warning) => format!("{instructions}\n\n{warning}"),
+            None => instructions.into(),
+        }
+    }
+}
+
+pub fn install(autostart: bool) -> Result<Installed, String> {
     let source = std::env::current_exe().map_err(|e| e.to_string())?;
     let dir = install_dir();
     let target = dir.join("BetterClipboard.exe");
@@ -186,7 +200,7 @@ pub fn install(autostart: bool) -> Result<PathBuf, String> {
     } else {
         let _ = system::set_autostart(false);
     }
-    Ok(target)
+    Ok(Installed { executable: target, quick_save_warning: crate::quick_save::prepare_folders() })
 }
 
 fn same_file(a: &Path, b: &Path) -> bool {

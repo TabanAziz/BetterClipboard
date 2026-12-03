@@ -73,7 +73,7 @@ BetterClipboard keeps the panel people already know, the same layout and the sam
 
 ## Install
 
-1. Download **`BetterClipboard-Setup-0.1.7.exe`** from the [latest release](https://github.com/TabanAziz/BetterClipboard/releases/latest).
+1. Download **`BetterClipboard-Setup-0.1.8.exe`** from the [latest release](https://github.com/TabanAziz/BetterClipboard/releases/latest).
 2. Run it and pick how your clipboard history should open:
    - **With Win+V (recommended):** BetterClipboard replaces the Windows clipboard panel. Explorer restarts once so it works right away.
    - **Keep Win+V for Windows:** BetterClipboard opens with Win+Alt+V.
@@ -94,6 +94,7 @@ Prefer no installer? The release also has a portable zip; run `BetterClipboard.e
 - **Win+V** (if you chose it in setup) or **Win+Alt+V** opens the history. Clicking the tray icon works too.
 - Switch between the two any time in Settings > "Open with Win+V", or with `--use-win-v` / `--windows-win-v`. Explorer restarts once, no sign-out needed.
 - Open Settings > Appearance and startup > App theme to choose System, Light, Dark, Deep Space, Paper White, Candy Rush, Frost, Eclipse or Cyber Grid. Choose a preview with the mouse or use the arrow keys when the picker has focus.
+- Open an entry's three-dot menu and choose **Quick save PNG** for an image or **Quick save .md** for text. Setup creates `Pictures\BetterClipboard\Screenshots` and `Documents\BetterClipboard\Text` in your Windows folders. The portable app creates each folder when you first use it. These files stay when you uninstall.
 - Right-click an entry or press the Menu key for everything else: paste as plain text, copy only, pin, delete, save or open an image, show a file in Explorer.
 - To get your phone's clipboard: in Phone Link, turn on "Cross-device copy and paste" (Settings > Features). It works with supported Android phones.
 

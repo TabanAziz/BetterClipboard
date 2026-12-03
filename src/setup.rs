@@ -18,6 +18,11 @@ pub struct Choice {
     pub autostart: bool,
 }
 
+pub struct Outcome {
+    pub message: String,
+    pub quick_save_warning: Option<String>,
+}
+
 /// True when the running file is named like a setup program.
 pub fn launched_as_setup() -> bool {
     std::env::current_exe()
@@ -86,7 +91,7 @@ pub fn ask() -> Option<Choice> {
         "BetterClipboard Setup",
         "Install BetterClipboard",
         &format!(
-            "Version {}. Installs for your account only, no administrator rights needed. Nothing you copy leaves this PC.\n\nHow should your clipboard history open?",
+            "Version {}. Installs for your account only, no administrator rights needed. BetterClipboard stores its history locally.\n\nHow should your clipboard history open?",
             crate::install::VERSION
         ),
         &[(1, "Install")],
@@ -101,7 +106,7 @@ pub fn ask() -> Option<Choice> {
 }
 
 /// Installs, applies the choice and starts the program. Returns a message for the user.
-pub fn run(choice: &Choice) -> Result<String, String> {
+pub fn run(choice: &Choice) -> Result<Outcome, String> {
     // Write the shortcut first, so the installed program starts with the right one.
     let path = crate::util::data_dir().join("settings.ini");
     let before = crate::system::windows_win_v_disabled();
@@ -114,17 +119,18 @@ pub fn run(choice: &Choice) -> Result<String, String> {
         // An earlier installation had taken Win+V; give it back.
         crate::system::set_windows_win_v_disabled(false)?;
     }
-    let target = crate::install::install(choice.autostart)?;
-    let _ = std::process::Command::new(&target).arg("--background").spawn();
+    let installed = crate::install::install(choice.autostart)?;
+    let _ = std::process::Command::new(&installed.executable).arg("--background").spawn();
     if crate::system::windows_win_v_disabled() != before {
         // Explorer reads DisabledHotkeys when it starts.
         crate::system::restart_explorer();
     }
-    Ok(if choice.win_v {
-        "Press Win+V to open your clipboard history. Right-click the tray icon for settings.".into()
+    let instructions = if choice.win_v {
+        "Press Win+V to open your clipboard history. Right-click the tray icon for settings."
     } else {
-        "Press Win+Alt+V to open your clipboard history. Right-click the tray icon for settings.".into()
-    })
+        "Press Win+Alt+V to open your clipboard history. Right-click the tray icon for settings."
+    };
+    Ok(Outcome { message: installed.setup_message(instructions), quick_save_warning: installed.quick_save_warning })
 }
 
 pub fn finished(message: &str) {

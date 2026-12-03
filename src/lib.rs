@@ -12,6 +12,7 @@ pub mod image;
 pub mod install;
 pub mod model;
 pub mod paste;
+mod quick_save;
 pub mod settings;
 pub mod setup;
 pub mod store;

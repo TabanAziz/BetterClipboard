@@ -21,6 +21,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging as wm;
 use crate::clipboard::{self, CaptureConfig, Command, Event, Service, Skip};
 use crate::model::{Added, Content, History, Item, Limits, Origin};
 use crate::paste;
+use crate::quick_save;
 use crate::settings::{Hotkey, Settings, Theme};
 use crate::store;
 use crate::system;
@@ -74,6 +75,7 @@ pub enum Job {
     Loaded(store::Loaded),
     Saved(Result<(), String>),
     FileWritten { path: PathBuf, open: bool, result: Result<(), String> },
+    QuickSaved { message: &'static str, result: Result<PathBuf, String> },
 }
 
 enum SaverCommand {
@@ -659,16 +661,46 @@ impl App {
                     Ok(()) => {
                         let shown = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                         if self.popup.visible {
-                            self.popup.show_toast(&format!("Saved as {shown}"), util::now_ms());
-                            unsafe { wm::SetTimer(self.popup.hwnd, TOAST_TIMER, 2600, None) };
+                            self.show_save_toast(&format!("Saved as {shown}"));
                         } else {
                             self.tray.notify("Image saved", &path.display().to_string());
                         }
                     }
                     Err(error) => self.tray.notify("The image was not saved", &error),
                 },
+                Job::QuickSaved { message, result } => match result {
+                    Ok(_) if self.popup.visible => self.show_save_toast(message),
+                    Ok(path) => self.tray.notify("Quick save complete", &path.display().to_string()),
+                    Err(error) => {
+                        if self.popup.visible {
+                            self.show_save_toast("Quick save failed");
+                        }
+                        self.tray.notify("Quick save failed", &error);
+                    }
+                },
             }
         }
+    }
+
+    fn show_save_toast(&mut self, message: &str) {
+        self.popup.show_toast(message, util::now_ms());
+        unsafe { wm::SetTimer(self.popup.hwnd, TOAST_TIMER, 2600, None) };
+    }
+
+    fn quick_save(&self, id: u64) {
+        let Some(item) = self.history.get(id) else { return };
+        let Some(format) = quick_save::Format::for_content(&item.content) else { return };
+        let content = Arc::clone(&item.content);
+        let created = item.created_ms;
+        let jobs = self.jobs_sender();
+        let main = self.main as isize;
+        std::thread::spawn(move || {
+            let stamp = crate::ui::dialogs::local_timestamp(created);
+            let result = format.write(&content, &stamp);
+            if jobs.send(Job::QuickSaved { message: format.saved_message(), result }).is_ok() {
+                unsafe { wm::PostMessageW(main as HWND, WM_JOB, 0, 0) };
+            }
+        });
     }
 
     /// Handles a panel action. Returns work that must run without the state borrowed.
@@ -685,6 +717,7 @@ impl App {
             Action::Choose { id, mode } => self.choose(id, mode),
             Action::Menu { id, x, y } => return Some(Outside::ItemMenu { id, x, y }),
             Action::SaveImage(id) => return Some(Outside::SaveImage(id)),
+            Action::QuickSave(id) => self.quick_save(id),
             Action::Delete(id) => {
                 if self.history.remove(id) {
                     remove_view_file(id);
@@ -933,11 +966,12 @@ mod item_menu_ids {
     pub const OPEN: usize = 7;
     pub const REVEAL: usize = 8;
     pub const CLEAR: usize = 9;
+    pub const QUICK_SAVE: usize = 10;
 }
 
 fn item_menu(id: u64, x: i32, y: i32) {
     use item_menu_ids::*;
-    let Some((popup, pinned, has_image, first_file, has_text)) = with(|app| {
+    let Some((popup, pinned, has_image, first_file, has_text, quick_save)) = with(|app| {
         let item = app.history.get(id)?;
         app.popup.modal = true;
         Some((
@@ -946,6 +980,7 @@ fn item_menu(id: u64, x: i32, y: i32) {
             item.content.picture.is_some(),
             item.content.files.first().cloned(),
             !item.content.preview_text().trim().is_empty(),
+            quick_save::Format::for_content(&item.content),
         ))
     })
     .flatten() else {
@@ -963,8 +998,13 @@ fn item_menu(id: u64, x: i32, y: i32) {
         wm::AppendMenuW(menu, wm::MF_SEPARATOR, 0, std::ptr::null());
         add(PIN, if pinned { "Unpin\tCtrl+P" } else { "Pin\tCtrl+P" }, true);
         add(DELETE, "Delete\tDel", true);
-        if has_image {
+        if has_image || quick_save.is_some() {
             wm::AppendMenuW(menu, wm::MF_SEPARATOR, 0, std::ptr::null());
+        }
+        if let Some(format) = quick_save {
+            add(QUICK_SAVE, format.menu_label(), true);
+        }
+        if has_image {
             add(SAVE, "Save image as...\tCtrl+S", true);
             add(OPEN, "Open image", true);
         }
@@ -986,6 +1026,7 @@ fn item_menu(id: u64, x: i32, y: i32) {
             PIN => Some(Action::Pin(id, !pinned)),
             DELETE => Some(Action::Delete(id)),
             SAVE => Some(Action::SaveImage(id)),
+            QUICK_SAVE => Some(Action::QuickSave(id)),
             CLEAR => Some(Action::ClearAll),
             OPEN => {
                 open_image(app, id);

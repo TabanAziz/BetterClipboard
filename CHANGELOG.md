@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.8
+
+- The three-dot menu can save an image as PNG or copied text as Markdown in one click. Setup creates dedicated folders in Pictures and Documents. Save image as still opens the file picker.
+
 ## 0.1.7
 
 - Keep the clipboard history flyout, including its close button, inside the current monitor’s usable area when opening it, dragging it or changing display scaling.
