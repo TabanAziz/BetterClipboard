@@ -70,8 +70,8 @@ fn main() -> ExitCode {
     if has("--setup") || (bcb::setup::launched_as_setup() && !has("--install") && !has("--uninstall")) {
         let Some(choice) = bcb::setup::ask() else { return ExitCode::from(1) };
         return match bcb::setup::run(&choice) {
-            Ok(message) => {
-                bcb::setup::finished(&message);
+            Ok(outcome) => {
+                bcb::setup::finished(&outcome.message);
                 ExitCode::SUCCESS
             }
             Err(error) => {
@@ -84,7 +84,12 @@ fn main() -> ExitCode {
         // Unattended install with Win+V: --install --use-win-v [--no-autostart]
         let choice = bcb::setup::Choice { win_v: true, autostart: !has("--no-autostart") };
         return match bcb::setup::run(&choice) {
-            Ok(_) => ExitCode::SUCCESS,
+            Ok(outcome) => {
+                if let Some(warning) = outcome.quick_save_warning.filter(|_| !has("--quiet")) {
+                    message(&warning, wm::MB_ICONWARNING);
+                }
+                ExitCode::SUCCESS
+            }
             Err(error) => {
                 if !has("--quiet") {
                     message(&error, wm::MB_ICONERROR);
@@ -95,11 +100,11 @@ fn main() -> ExitCode {
     }
     if has("--install") {
         return match bcb::install::install(!has("--no-autostart")) {
-            Ok(target) => {
-                let _ = std::process::Command::new(&target).spawn();
+            Ok(installed) => {
+                let _ = std::process::Command::new(&installed.executable).spawn();
                 if !has("--quiet") {
                     message(
-                        "BetterClipboard is installed for your account and starts when you sign in.\n\nOpen your clipboard history with Win+Alt+V or the tray icon.",
+                        &installed.setup_message("BetterClipboard is installed for your account and starts when you sign in.\n\nOpen your clipboard history with Win+Alt+V or the tray icon."),
                         wm::MB_ICONINFORMATION,
                     );
                 }
